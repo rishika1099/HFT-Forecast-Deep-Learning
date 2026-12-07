@@ -1,0 +1,72 @@
+# Owned by the h1m group. Change this file, your models and your feature sets; the
+# shared core (ml/base.py, labels, cv, train, evaluate, report) needs a cross-group PR.
+experiment: h1m
+name: h1m real data
+horizon:
+  name: h1m
+  seconds: 60
+  grid: 5s
+
+# ---- EDIT THESE THREE WHEN YOU PULL MORE DATA ----
+data:
+  source: wrds_taq
+  dataset: taq_nbbo_bars
+  instruments: [AAPL, MSFT]   # must match symbols.txt
+  start: 2024-01-02
+  end: 2024-01-31                  # 20 sessions to start; widen once it works
+  frequency: 5s
+manifest: sp3_2024_01_5s           # must match --manifest in pull-taq
+# --------------------------------------------------
+
+features:
+  - name: basic
+    params:
+      # every lookback here used to be shorter than the 60 s horizon, which is the first
+      # thing the sponsor called out; 12 bars is the horizon itself and 360 is half an hour.
+      # 10 stays in the list only because the `last_sign` baseline reads f_logret_10 and
+      # takes no params from the config.
+      # 15 min dropped from both: f_logret_180 ranked |IC| 0.002 and f_vol_180 0.006 of
+      # 800 blocks, against 0.115 for the 5 s return. Dead weight in a linear model.
+      return_lags: [1, 10, 12, 60, 360]
+      vol_windows: [12, 60]        # 1 and 5 minutes on this grid
+  - name: ofi            # Cont, Kukanov and Stoikov (2014); level 1 only
+    params:
+      windows: [1, 12, 60, 360]    # 5 s, 1 min, 5 min and 30 min of order flow
+      depth_window: 60
+      since_open: true             # the expanding window: no warmup, unlike the 30 min one
+  - name: quote_dynamics
+    params:
+      mean_windows: [60, 360]      # 5 min and 30 min averages of imbalance and spread
+  - name: trade_flow     # Lee and Ready (1991), Ellis, Michaely and O'Hara (2000)
+    params:
+      # the direction rules carry all of it (f_trade_sign IC 0.091, rank 4 of 71); the
+      # 5 min and 30 min imbalances came in at |IC| < 0.006 and the how-much columns at
+      # < 0.001, so only the 1 min window and the since-open one stay
+      windows: [12]
+      intensity: false
+  - name: session_context
+    params:
+      long_bars: 360          # 30 min on this grid, the longest lookback in the project
+      bucket_seconds: 1800    # the half-hour buckets of Heston, Korajczyk and Sadka (2010)
+      hist_sessions: 20       # a month of sessions behind each time-of-day average
+      edge_minutes: 30
+# The duration-weighted mid, not the snapshot mid: on the raw mid most of the measured IC
+# was bid-ask bounce, which showed up as gross edge that scaled with the spread (corr 0.93)
+# and vanished in the tight names. Set it back to `mid` to reproduce the old numbers.
+label_price: mid_twap
+labels:
+  dead_zone_bps: 1.0      # roughly the half spread at this horizon; a research choice
+  drop_stale_targets: true
+  warmup_seconds: 60
+  cooldown_seconds: 60
+cv:
+  # 20 sessions only fits a small window: 12 train + 4 test leaves 2 folds.
+  # Go back to 40/10 once you have six months.
+  train_sessions: 12
+  test_sessions: 4
+  anchored: false
+  purge: true
+  min_train_rows: 1000
+model:
+  name: logit_ridge
+seed: 42

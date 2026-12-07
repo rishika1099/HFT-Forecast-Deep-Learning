@@ -17,6 +17,7 @@ from hft_forecast.api.schemas import (
     JobOut,
     LabelsUpdate,
     MetricsOut,
+    MlMetricsOut,
     OverlayStatsOut,
     PositionsOut,
     RunCreate,
@@ -63,15 +64,21 @@ def list_runs(
     status: str | None = None,
     tag: str | None = None,
     include_archived: bool = False,
+    kind: str | None = "backtest",
     limit: Annotated[int, Query(le=5000)] = 500,
 ) -> list[RunRecord]:
-    """Searchable, filterable run history (newest first)."""
+    """Searchable, filterable run history (newest first).
+
+    ``kind`` defaults to ``backtest`` so the Runs page keeps showing books with an equity
+    curve; pass ``ml``, ``eda``, or an empty value for every kind.
+    """
     return services.store.list_runs(
         search=search,
         experiment=experiment,
         status=status,
         tag=tag,
         include_archived=include_archived,
+        kind=kind or None,
         limit=limit,
     )
 
@@ -139,6 +146,13 @@ def run_metrics(
         values=values,
         window={"start": start, "end": end},
     )
+
+
+@router.get("/{run_id}/ml-metrics", response_model=MlMetricsOut)
+def run_ml_metrics(run_id: str, services: ServicesDep) -> MlMetricsOut:
+    """Statistical metrics of an ML run, per model and per fold."""
+    services.store.get(run_id)
+    return MlMetricsOut(run_id=run_id, **services.store.ml_metrics(run_id))
 
 
 @router.get("/{run_id}/charts", response_model=list[ChartInfoOut])

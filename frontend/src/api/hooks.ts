@@ -15,6 +15,7 @@ export type DatasetRecord = Schemas['DatasetRecord']
 export type CompareTable = Schemas['CompareMetricsOut']
 export type ImportMapping = Schemas['ImportMapping']
 export type ReportRequest = Schemas['ReportRequest']
+export type EdaStudy = Schemas['EdaOut']
 
 export interface Window {
   start?: string | null
@@ -30,6 +31,7 @@ export const keys = {
   run: (id: string) => ['run', id] as const,
   metrics: (id: string, w: Window) => ['run', id, 'metrics', w] as const,
   charts: (id: string) => ['run', id, 'charts'] as const,
+  mlMetrics: (id: string) => ['run', id, 'ml-metrics'] as const,
   chart: (id: string, name: string, w: Window, params: string) =>
     ['run', id, 'chart', name, w, params] as const,
   catalog: ['catalog'] as const,
@@ -63,6 +65,8 @@ export interface RunFilters {
   status?: string
   tag?: string
   include_archived?: boolean
+  /** `backtest` (the default), `ml`, `eda`, or empty for every kind. */
+  kind?: string
   limit?: number
 }
 
@@ -104,6 +108,17 @@ export function useRunMetrics(id: string, window: Window, enabled = true) {
             query: { start: window.start ?? null, end: window.end ?? null },
           },
         }),
+      ),
+  })
+}
+
+export function useRunMlMetrics(id: string, enabled = true) {
+  return useQuery({
+    queryKey: keys.mlMetrics(id),
+    enabled,
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/api/v1/runs/{run_id}/ml-metrics', { params: { path: { run_id: id } } }),
       ),
   })
 }
@@ -438,4 +453,22 @@ export function useWrdsTest() {
   })
 }
 
-// ------------------------------------------------------------------ research
+// ------------------------------------------------------------------ feature studies
+
+/** Feature-research studies, newest first. */
+export function useEdaStudies() {
+  return useQuery({
+    queryKey: ['eda'],
+    queryFn: async () => unwrap(await api.GET('/api/v1/eda')),
+  })
+}
+
+/** One stored study: summary, tables and chart specs. */
+export function useEdaStudy(id: string | undefined) {
+  return useQuery({
+    queryKey: ['eda', id],
+    enabled: Boolean(id),
+    queryFn: async () =>
+      unwrap(await api.GET('/api/v1/eda/{run_id}', { params: { path: { run_id: id ?? '' } } })),
+  })
+}

@@ -180,6 +180,13 @@ def data_pull_taq(
     ] = None,
     grid: Annotated[Frequency, typer.Option(help="Bar size")] = Frequency.S5,
     trades: Annotated[bool, typer.Option(help="Also pull taq_trade_bars")] = True,
+    signed: Annotated[
+        bool, typer.Option(help="Also pull taq_signed_trade_bars (trade-level buy/sell side)")
+    ] = False,
+    split: Annotated[
+        bool,
+        typer.Option(help="Also pull taq_flow_split_bars (signed flow by venue, size, retail)"),
+    ] = False,
 ) -> None:
     """Pull TAQ bars one instrument-month at a time and record them in a manifest.
 
@@ -200,7 +207,12 @@ def data_pull_taq(
         if (directory / f"{manifest}.yaml").exists()
         else Manifest(name=manifest, source="wrds_taq", frequency=grid.value)
     )
-    datasets = ["taq_nbbo_bars", *(["taq_trade_bars"] if trades else [])]
+    datasets = [
+        "taq_nbbo_bars",
+        *(["taq_trade_bars"] if trades else []),
+        *(["taq_signed_trade_bars"] if signed else []),
+        *(["taq_flow_split_bars"] if split else []),
+    ]
     totals = {"error": 0, "warning": 0, "info": 0}
     for dataset in datasets:
         request = DataRequest(
@@ -394,11 +406,136 @@ def ml_run(
     typer.echo(f"results: {directory}")
 
 
+@ml_app.command("eda")
+def ml_eda(
+    config: Annotated[Path, typer.Argument(help="Experiment config", exists=True)],
+    train_sessions: Annotated[
+        int | None, typer.Option(help="Sessions to study (default: the config's CV train window)")
+    ] = None,
+    all_sessions: Annotated[
+        bool, typer.Option(help="Study every session, including future test folds")
+    ] = False,
+    buckets: Annotated[int, typer.Option(help="Rank buckets of the monotonicity profile")] = 5,
+    min_block_rows: Annotated[int, typer.Option(help="Smallest stock-day to keep")] = 50,
+) -> None:
+    """Rank the config's features against its label and register the study.
+
+    Training sessions only unless ``--all-sessions``: ranking features on sessions that later
+    serve as test folds leaks, and the model's own cross-validation cannot detect it.
+    """
+    from hft_forecast.services.eda import default_params, study
+
+    services = _services()
+    cfg = _experiment(config, None, None)
+    if all_sessions and train_sessions is not None:
+        typer.echo("--all-sessions overrides --train-sessions", err=True)
+    sessions = None if all_sessions else (train_sessions or cfg.cv.train_sessions)
+    params = default_params(cfg).model_copy(
+        update={
+            "train_sessions": sessions,
+            "buckets": buckets,
+            "min_block_rows": min_block_rows,
+        }
+    )
+    record = study(cfg, services, params)
+    summary = services.store.ml_metrics(record.id)["summary"]
+    typer.echo(f"study {record.id}  {cfg.experiment}  horizon {cfg.horizon.name}")
+    typer.echo(
+        f"  {summary['instruments']} instruments x {summary['sessions']} sessions   "
+        f"{summary['labelled_bars']:,} labelled bars   "
+        f"{summary['features_ranked']}/{summary['features']} features ranked"
+    )
+    if summary["top_feature"]:
+        typer.echo(f"  strongest: {summary['top_feature']}  mean IC {summary['top_mean_ic']:.4f}")
+    typer.echo(f"results: {services.store.run_dir(record.id)}")
+    typer.echo("view it at /eda in the UI, or read eda/ranking.csv beside it")
+
+
+PAPER_INTERVAL_SECONDS = 600
+"""Cont, Kukanov and Stoikov regress over 10-minute intervals."""
+
+
+@ml_app.command("impact")
+def ml_impact(
+    config: Annotated[Path, typer.Argument(help="Experiment config", exists=True)],
+    interval_bars: Annotated[
+        int | None, typer.Option(help="Bars per interval (default: the paper's 10 minutes)")
+    ] = None,
+    out: Annotated[Path | None, typer.Option(help="Write the per-stock-day fits here")] = None,
+) -> None:
+    """Regress mid-price changes on order flow imbalance (Cont, Kukanov and Stoikov, 2014).
+
+    Contemporaneous, not a forecast: it measures how much of the move the best-quote order
+    flow accounts for, which is the ceiling for anything predicting from the same data.
+    """
+    import csv as csv_module
+
+    from hft_forecast.core.calendar import TradingCalendar
+    from hft_forecast.ml.datasets import fetch_bars, with_session_columns
+    from hft_forecast.ml.impact import ImpactFit, impact_summary, price_impact
+
+    services = _services()
+    cfg = _experiment(config, None, None)
+    seconds = cfg.horizon.grid.seconds or PAPER_INTERVAL_SECONDS
+    bars = interval_bars or max(PAPER_INTERVAL_SECONDS // seconds, 1)
+    calendar = TradingCalendar()
+    fits: list[ImpactFit] = []
+    for instrument in cfg.data.instruments:
+        frame = with_session_columns(fetch_bars(cfg, services.data, instrument), calendar)
+        found = price_impact(frame, bars)
+        fits.extend(found)
+        median = _median([f.r2 for f in found])
+        typer.echo(
+            f"  {instrument:<8} {len(found):>4} sessions   median R2 {median:.3f}   "
+            f"median beta {_median([f.beta for f in found]):.3e}"
+        )
+    if not fits:
+        typer.echo("no session had enough intervals to fit", err=True)
+        raise typer.Exit(1)
+    summary = impact_summary(fits)
+    typer.echo(
+        f"{summary['n_fits']} stock-days over {bars}-bar intervals ({bars * seconds / 60:.0f} min)"
+    )
+    for key in (
+        "median_r2",
+        "median_beta",
+        "median_beta_depth",
+        "share_positive_beta",
+        "share_significant",
+        "depth_scaling_slope",
+    ):
+        typer.echo(f"  {key:<22} {summary[key]:.4g}")
+    if out:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("w", newline="") as handle:
+            writer = csv_module.DictWriter(handle, fieldnames=list(fits[0].as_row()))
+            writer.writeheader()
+            writer.writerows(f.as_row() for f in fits)
+        typer.echo(f"wrote {out}")
+
+
+def _median(values: list[float]) -> float:
+    import numpy as np
+
+    return float(np.nanmedian(values)) if values else float("nan")
+
+
 @ml_app.command("econ")
 def ml_econ(
     run_id: Annotated[str, typer.Argument(help="An ml run id")],
     cross_sectional: Annotated[bool, typer.Option(help="Run the cross-sectional book")] = False,
     variant: Annotated[str, typer.Option(help="Cost variant")] = "quoted_spread",
+    gate: Annotated[
+        float,
+        typer.Option(
+            help="Trade only when the forecast beats this multiple of the half spread "
+            "(0 keeps the ungated test that takes the sign of every bar)"
+        ),
+    ] = 0.0,
+    overlap: Annotated[
+        str,
+        typer.Option(help="With --gate: 'replace' holds one position, 'average' holds hold_bars"),
+    ] = "replace",
 ) -> None:
     """Run the economic test for a trained model through the backtest engine."""
     import polars as pl
@@ -410,6 +547,7 @@ def ml_econ(
         per_name_configs,
         pooled_returns,
     )
+    from hft_forecast.ml.sizing import gated_per_name_configs
     from hft_forecast.ml.train import PREDICTIONS_FILE
 
     services = _services()
@@ -418,11 +556,22 @@ def ml_econ(
     directory = services.store.run_dir(run_id)
     predictions = directory / PREDICTIONS_FILE
     label = str(json.loads((directory / MANIFEST_FILE).read_text())["model"])
-    configs = (
-        [cross_sectional_config(cfg, predictions, label, variant)]
-        if cross_sectional
-        else per_name_configs(cfg, predictions, label, variant)
-    )
+    if cfg.manifest:
+        # the backtest engine has no manifest reader, so this one step goes through the
+        # data source; the two see different bars if the pull does not cover the range
+        typer.echo(
+            f"note: prices come from '{cfg.data.source}' over {cfg.data.start}..{cfg.data.end}, "
+            f"not from manifest '{cfg.manifest}'. Pull that range first.",
+            err=True,
+        )
+    if cross_sectional:
+        configs = [cross_sectional_config(cfg, predictions, label, variant)]
+    elif gate > 0:
+        configs = gated_per_name_configs(
+            cfg, predictions, label, variant, spread_multiple=gate, overlap=overlap
+        )
+    else:
+        configs = per_name_configs(cfg, predictions, label, variant)
     books: dict[str, pl.DataFrame] = {}
     for backtest in configs:
         done = services.execute_run(backtest)

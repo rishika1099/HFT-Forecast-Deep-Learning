@@ -64,6 +64,17 @@ hft_forecast = ["py.typed", "templates/*.tmpl"]
 line-length = 100
 target-version = "py312"
 src = ["backend", "tests"]
+# The cn_l2 study is a notebook plus the one-shot scripts that drove it on a rented GPU, and
+# signed_flow is the one-shot pull and evaluation behind the trade-level signing result; both
+# are kept so the result can be reproduced rather than imported. Nothing in the package
+# imports them.
+extend-exclude = [
+  "backend/hft_forecast/ml/horizons/*/cn_l2",
+  "backend/hft_forecast/ml/horizons/*/signed_flow",
+]
+# pre-commit names the staged files, and ruff skips an exclude only for a named file without
+# this, so editing a study script would still fail the hook.
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF", "PL", "D"]
@@ -102,6 +113,21 @@ module = [
     "sklearn.*", "torch.*",
 ]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Same reason as ruff's extend-exclude above. The mypy hook passes no filenames, so it checks
+# the whole package on every commit: without this the study's scripts fail everyone's commits.
+module = [
+  "hft_forecast.ml.horizons.*.cn_l2.*",
+  "hft_forecast.ml.horizons.*.signed_flow.*",
+]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+# torch is an optional extra: the `nn.Module` subclasses need a `type: ignore[misc]` when it
+# is absent (the base is Any) and do not when it is installed, so neither state is an error.
+module = ["hft_forecast.ml.models.torch_seq"]
+warn_unused_ignores = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -186,6 +212,7 @@ name = "Horizon packages are independent"
 type = "independence"
 modules = [
     "hft_forecast.ml.horizons.h30s",
+    "hft_forecast.ml.horizons.h1m",
     "hft_forecast.ml.horizons.h5m",
     "hft_forecast.ml.horizons.h30m",
 ]

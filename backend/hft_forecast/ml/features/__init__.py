@@ -4,7 +4,16 @@ The shipped sets are imported here so the registry is populated by importing the
 user plugins register themselves through the usual discovery walk.
 """
 
-from hft_forecast.ml.features import basic, book  # noqa: F401  - registration side effect
+from hft_forecast.ml.features import (  # noqa: F401  - registration
+    basic,
+    book,
+    instrument,
+    ofi,
+    quote_dynamics,
+    session_context,
+    signed_flow,
+    trade_flow,
+)
 from hft_forecast.ml.features.registry import (
     FEATURE_SETS,
     check_feature_lookahead,
