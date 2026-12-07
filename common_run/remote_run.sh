@@ -19,8 +19,11 @@ trap 'gcloud storage cp "$R/run.log" "$OUT/" 2>/dev/null; gcloud storage rsync -
   uv pip install -q --python .venv/bin/python -e ".[ml,wrds]" lightgbm || exit 1
   PY="$PWD/.venv/bin/python"
   "$PY" -c "import torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
-  # The launcher may start the VM before every bar file is in the bucket; wait (up to 4 h) for the marker
-  for i in $(seq 1 240); do gcloud storage ls "$BUCKET/us/data/READY_h1m" >/dev/null 2>&1 && break; sleep 60; done
+  # The launcher may start the VM before every 1 min bar file is in the bucket; wait (up to 4 h) for the
+  # marker. 5 min runs read bars that are already there, so they do not wait.
+  if [ "$JOB" = h1m ]; then
+    for i in $(seq 1 240); do gcloud storage ls "$BUCKET/us/data/READY_h1m" >/dev/null 2>&1 && break; sleep 60; done
+  fi
   echo "== $(date -u) pulling data"
   mkdir -p data && gcloud storage rsync -r "$BUCKET/us/data" data 2>&1 | tail -1
   echo "== $(date -u) $(du -sh data/cache | cut -f1) of bars on disk"
