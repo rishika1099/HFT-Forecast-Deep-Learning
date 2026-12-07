@@ -65,12 +65,9 @@ Each horizon group engineered its own features from the same bars. All features 
 
 ```mermaid
 flowchart TB
-    subgraph S30["30 s group: ridge_D"]
+    subgraph S5["5 min group: GRU"]
         direction TB
-        a1["A: quote state<br/>imbalance, spread, microprice,<br/>quote activity, short returns"]
-        a2["B: historical returns<br/>since open, lagged windows"]
-        a3["C: historical behavior<br/>order flow since open"]
-        a4["D: trade direction<br/>signed volume and imbalance"]
+        c1["h5m_seq: last 20 one minute bars x 6 raw measures<br/>return, queue imbalance, spread,<br/>microprice gap, TWAP gap, quote count"]
     end
     subgraph S1["1 min group: logit ridge"]
         direction TB
@@ -80,9 +77,12 @@ flowchart TB
         b4["trade_flow<br/>Lee and Ready signs,<br/>1 min and since open"]
         b5["session_context<br/>time of day vs<br/>20 session history"]
     end
-    subgraph S5["5 min group: GRU"]
+    subgraph S30["30 s group: ridge_D"]
         direction TB
-        c1["h5m_seq: last 20 one minute bars x 6 raw measures<br/>return, queue imbalance, spread,<br/>microprice gap, TWAP gap, quote count"]
+        a1["A: quote state<br/>imbalance, spread, microprice,<br/>quote activity, short returns"]
+        a2["B: historical returns<br/>since open, lagged windows"]
+        a3["C: historical behavior<br/>order flow since open"]
+        a4["D: trade direction<br/>signed volume and imbalance"]
     end
 ```
 
