@@ -64,13 +64,15 @@ hft_forecast = ["py.typed", "templates/*.tmpl"]
 line-length = 100
 target-version = "py312"
 src = ["backend", "tests"]
-# The cn_l2 study is a notebook plus the one-shot scripts that drove it on a rented GPU, and
-# signed_flow is the one-shot pull and evaluation behind the trade-level signing result; both
-# are kept so the result can be reproduced rather than imported. Nothing in the package
-# imports them.
+# One-shot study code, kept so each result can be reproduced rather than imported; nothing in the
+# package imports it: the cn_l2 notebook and the scripts that ran it on a rented GPU, the
+# signed_flow pull and evaluation behind the trade-level signing result, the 30 s group's 2024
+# pipeline and the common 2024 cross horizon scripts.
 extend-exclude = [
   "backend/hft_forecast/ml/horizons/*/cn_l2",
   "backend/hft_forecast/ml/horizons/*/signed_flow",
+  "backend/hft_forecast/ml/horizons/h30s/us_2024",
+  "common_run_2024",
 ]
 # pre-commit names the staged files, and ruff skips an exclude only for a named file without
 # this, so editing a study script would still fail the hook.
@@ -102,6 +104,8 @@ python_version = "3.12"
 strict = true
 mypy_path = "backend"
 packages = ["hft_forecast"]
+# the 30 s group's 2024 pipeline is study code, not part of the package
+exclude = ["backend/hft_forecast/ml/horizons/h30s/us_2024/"]
 plugins = ["pydantic.mypy"]
 # NumPy's stubs type most reductions (sum, mean, ...) as returning Any, which would force a
 # cast on nearly every numerical return. We keep every other --strict check.
